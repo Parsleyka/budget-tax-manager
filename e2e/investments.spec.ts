@@ -67,7 +67,8 @@ test("track deposits and the value of IBKR: gain, order independence, real trans
   expect(await stat(c, "gain")).toBe(200_000);
   await expect(c.getByTestId("investment-movement")).toHaveCount(3);
   await c.getByRole("tab", { name: /Value updates/ }).click();
-  await expect(c.getByTestId("investment-valuation")).toHaveCount(1);
+  // (Earlier specs may add an "Update balance" adjustment to IBKR — also listed here, as data-source="adjustment".)
+  await expect(c.locator('[data-testid="investment-valuation"][data-source="valuation"]')).toHaveCount(1);
 
   // 4) Delete the old deposit again.
   await c.getByRole("tab", { name: /Deposits & withdrawals/ }).click();

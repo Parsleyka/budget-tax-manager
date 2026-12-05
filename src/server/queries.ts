@@ -672,7 +672,7 @@ export async function getInvestmentsPageData(): Promise<InvestmentsPageData> {
   const summaries = s.accounts
     .filter(isInvestmentAccount)
     .map((a) => investmentSummary(a, s, today))
-    .filter((x) => !x.account.archived || x.value !== 0 || x.movements.length > 0 || x.valuations.length > 0)
+    .filter((x) => !x.account.archived || x.value !== 0 || x.movements.length > 0 || x.updates.length > 0)
     .sort(
       (a, b) =>
         TRACKED_GROUPS.indexOf(a.account.group as TrackedGroup) - TRACKED_GROUPS.indexOf(b.account.group as TrackedGroup) ||

@@ -32,8 +32,8 @@ describe("valuation-aware balance", () => {
     const s = investmentSummary(ibkr, base, TODAY);
     expect(s).toMatchObject({ value: 21000, deposited: 16000, withdrawn: 0, netDeposited: 16000, gain: 5000 });
     expect(s.returnPct).toBeCloseTo(5000 / 16000, 10);
-    expect(s.lastValuation?.date).toBe("2026-10-01");
-    expect(s.valuationAgeDays).toBe(22);
+    expect(s.lastUpdate?.date).toBe("2026-10-01");
+    expect(s.updateAgeDays).toBe(22);
     // The deposit from FOP USD is a real transfer: FOP USD went down.
     expect(accountBalance("fop", base)).toBe(2000);
     expect(s.movements.map((m) => [m.source, m.kind, m.amount])).toEqual([
@@ -69,7 +69,8 @@ describe("valuation-aware balance", () => {
 
   it("without any value update the value is opening + movements + balance adjustments", () => {
     const d = data({ investmentFlows: [flow("2026-02-01", 300)], adjustments: [adjustment({ accountId: "ibkr", date: "2026-03-01", delta: 45 })] });
-    expect(investmentSummary(ibkr, d, TODAY)).toMatchObject({ value: 345, netDeposited: 300, gain: 45, lastValuation: null, valuationAgeDays: null });
+    expect(investmentSummary(ibkr, d, TODAY)).toMatchObject({ value: 345, netDeposited: 300, gain: 45 });
+    expect(investmentSummary(ibkr, data({ investmentFlows: [flow("2026-02-01", 300)] }), TODAY)).toMatchObject({ lastUpdate: null, updateAgeDays: null });
   });
 
   it("the latest of several value updates wins; same-day ties go to the one entered last", () => {
@@ -87,7 +88,7 @@ describe("history, chart and totals", () => {
   it("each value update shows how much it moved the account", () => {
     const s = investmentSummary(ibkr, d, TODAY);
     // Newest first: 30 Jun = 12 900 vs 10 400 + 2 000 deposited since → +500; 31 Mar is the first.
-    expect(s.valuations.map((v) => [v.date, v.change])).toEqual([
+    expect(s.updates.map((v) => [v.date, v.change])).toEqual([
       ["2026-06-30", 500],
       ["2026-03-31", null],
     ]);
@@ -99,6 +100,42 @@ describe("history, chart and totals", () => {
       { date: "2026-05-10", value: 12400, deposited: 12000 },
       { date: "2026-06-30", value: 12900, deposited: 12000 },
       { date: TODAY, value: 12900, deposited: 12000 },
+    ]);
+  });
+
+  it("an 'Update balance' (adjustment) is listed with the value updates, charted and counts as the last update", () => {
+    const adj = adjustment({ id: "adj1", accountId: "ibkr", date: "2026-09-15", delta: 300, note: "Statement", createdAt: "2026-09-15T10:00:00.000Z" });
+    const other = adjustment({ id: "adj2", accountId: "fop", date: "2026-09-20", delta: 50 });
+    const s = investmentSummary(ibkr, { ...d, adjustments: [adj, other] }, TODAY);
+    expect(s.value).toBe(13200);
+    expect(s.updates.map((u) => [u.source, u.id, u.date, u.value, u.change])).toEqual([
+      ["adjustment", "adj1", "2026-09-15", 13200, 300],
+      ["valuation", s.updates[1].id, "2026-06-30", 12900, 500],
+      ["valuation", s.updates[2].id, "2026-03-31", 10400, null],
+    ]);
+    expect(s.updates[0]).toMatchObject({ key: "adjustment:adj1", note: "Statement" });
+    expect(s.lastUpdate?.date).toBe("2026-09-15");
+    expect(s.updateAgeDays).toBe(38);
+    expect(s.series.map((p) => [p.date, p.value])).toEqual([
+      ["2026-03-31", 10400],
+      ["2026-05-10", 12400],
+      ["2026-06-30", 12900],
+      ["2026-09-15", 13200],
+      [TODAY, 13200],
+    ]);
+  });
+
+  it("an account updated only through 'Update balance' still gets its list and chart", () => {
+    const s = investmentSummary(
+      ibkr,
+      data({ investmentFlows: [flow("2026-02-01", 1000), flow("2026-04-01", 500)], adjustments: [adjustment({ accountId: "ibkr", date: "2026-03-01", delta: 80 })] }),
+      TODAY,
+    );
+    expect(s.updates.map((u) => [u.source, u.value, u.change])).toEqual([["adjustment", 1080, 80]]);
+    expect(s.series).toEqual([
+      { date: "2026-03-01", value: 1080, deposited: 1000 },
+      { date: "2026-04-01", value: 1580, deposited: 1500 },
+      { date: TODAY, value: 1580, deposited: 1500 },
     ]);
   });
 

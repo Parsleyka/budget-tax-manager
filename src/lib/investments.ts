@@ -9,9 +9,9 @@
  * All arithmetic in integer minor units. Pure + isomorphic.
  */
 import { diffDays, type ISODate } from "./dates";
-import { accountBalancesMinor, latestValuations, type FxRates, type LedgerData } from "./ledger";
+import { accountBalancesMinor, type FxRates, type LedgerData } from "./ledger";
 import { convertMinorToUah, fromMinor, toMinor } from "./money";
-import type { Account, AccountGroup, Currency, InvestmentFlow, Transfer, Valuation } from "./types";
+import type { Account, AccountGroup, Currency, InvestmentFlow, Transfer } from "./types";
 
 /** Account groups tracked on the Investments page, in page order. */
 export const TRACKED_GROUPS = ["ibkr", "deposits"] as const satisfies readonly AccountGroup[];
@@ -69,9 +69,23 @@ export interface InvestmentMovement {
   note?: string;
 }
 
-export interface InvestmentValuationRow extends Valuation {
-  /** value − the balance just before it (null for the first one): how much it moved the account. */
+/**
+ * One value / balance update of an investment account, newest first in lists. Either a Valuation
+ * ("Update value" here, absolute) or an Adjustment ("Update balance" on Accounts / Overview, a delta).
+ */
+export interface InvestmentUpdate {
+  /** "valuation:<id>" or "adjustment:<id>". */
+  key: string;
+  source: "valuation" | "adjustment";
+  /** Valuation id or Adjustment id. */
+  id: string;
+  date: ISODate;
+  createdAt: string;
+  /** Account value after it (account currency): the value entered, or the balance on that date. */
+  value: number;
+  /** How much it moved the account; null for the first value update (nothing to compare with). */
   change: number | null;
+  note?: string;
 }
 
 export interface InvestmentSeriesPoint {
@@ -95,14 +109,15 @@ export interface InvestmentSummary {
   gain: number;
   /** gain / netDeposited; null when nothing is invested. */
   returnPct: number | null;
-  lastValuation: Valuation | null;
-  /** Days since the last value update (null when never updated). */
-  valuationAgeDays: number | null;
+  /** The latest value or balance update (null when never updated). */
+  lastUpdate: InvestmentUpdate | null;
+  /** Days since the last update (null when never updated). */
+  updateAgeDays: number | null;
   /** Newest first. */
   movements: InvestmentMovement[];
-  /** Newest first. */
-  valuations: InvestmentValuationRow[];
-  /** Value vs deposited over time (oldest first): value updates, later deposits / withdrawals, today. */
+  /** Value updates and balance updates, newest first. */
+  updates: InvestmentUpdate[];
+  /** Value vs deposited over time (oldest first): updates, later deposits / withdrawals, today. */
   series: InvestmentSeriesPoint[];
 }
 
@@ -158,25 +173,40 @@ export function investmentSummary(account: Account, data: InvestmentData, today:
 
   const own = (data.valuations ?? []).filter((v) => v.accountId === account.id && v.date <= today);
   const ascending = [...own].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
-  const valuations: InvestmentValuationRow[] = ascending.map((v, i) => {
-    if (i === 0) return { ...v, change: null };
+  const valuations: InvestmentUpdate[] = ascending.map((v, i) => {
+    const row = { key: `valuation:${v.id}`, source: "valuation", id: v.id, date: v.date, createdAt: v.createdAt, value: v.value, note: v.note } as const;
+    if (i === 0) return { ...row, change: null };
     // The balance just before this update: everything up to the previous day (or the same day, earlier entries).
     const before = accountBalancesMinor(
       { ...data, valuations: ascending.slice(0, i) },
       { asOf: v.date },
     ).get(account.id) ?? 0;
-    return { ...v, change: fromMinor(toMinor(v.value) - before) };
+    return { ...row, change: fromMinor(toMinor(v.value) - before) };
   });
-  const lastValuation = latestValuations(own, today).get(account.id) ?? null;
+  // "Update balance" (Accounts / Overview) on this account: a delta; the value after it is the balance that day.
+  const adjustments: InvestmentUpdate[] = data.adjustments
+    .filter((a) => a.accountId === account.id && a.date <= today)
+    .map((a) => ({
+      key: `adjustment:${a.id}`,
+      source: "adjustment",
+      id: a.id,
+      date: a.date,
+      createdAt: a.createdAt,
+      value: fromMinor(accountBalancesMinor(data, { asOf: a.date }).get(account.id) ?? 0),
+      change: a.delta,
+      note: a.note,
+    }));
+  const updates = [...valuations, ...adjustments].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  const lastUpdate = updates[0] ?? null;
 
-  // Points: every value update, every deposit / withdrawal from the first value update on (so the
-  // principal steps on the right day), and today. Before the first update the gain is unknown.
+  // Points: every update, every deposit / withdrawal from the first update on (so the principal
+  // steps on the right day), and today. Before the first update the gain is unknown.
   const series: InvestmentSeriesPoint[] = [];
-  const firstValued = ascending[0]?.date;
+  const firstUpdated = updates.at(-1)?.date;
   const dates = [
     ...new Set([
-      ...ascending.map((v) => v.date),
-      ...(firstValued ? movements.filter((m) => m.date >= firstValued && m.date <= today).map((m) => m.date) : []),
+      ...updates.map((u) => u.date),
+      ...(firstUpdated ? movements.filter((m) => m.date >= firstUpdated && m.date <= today).map((m) => m.date) : []),
     ]),
   ].sort();
   if (dates.at(-1) !== today && (dates.length > 0 || movements.length > 0)) dates.push(today);
@@ -194,10 +224,10 @@ export function investmentSummary(account: Account, data: InvestmentData, today:
     netDeposited: fromMinor(netMinor),
     gain: fromMinor(gainMinor),
     returnPct: netMinor > 0 ? gainMinor / netMinor : null,
-    lastValuation,
-    valuationAgeDays: lastValuation ? diffDays(lastValuation.date, today) : null,
+    lastUpdate,
+    updateAgeDays: lastUpdate ? diffDays(lastUpdate.date, today) : null,
     movements: movements.filter((m) => m.date <= today),
-    valuations: [...valuations].reverse(),
+    updates,
     series,
   };
 }

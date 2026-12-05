@@ -128,6 +128,15 @@ test("Update balance on IBKR records the difference as an adjustment", async ({ 
     moneyPattern(target - before, "USD"),
   );
 
+  // The Investments page lists it with IBKR's value updates (it moved the value, so the chart shows it too).
+  await page.goto("/investments");
+  const ibkr = page.getByTestId("investment-card-IBKR");
+  await ibkr.getByRole("button", { name: /details/ }).click();
+  await ibkr.getByRole("tab", { name: /Value updates/ }).click();
+  const update = ibkr.locator('[data-testid="investment-valuation"][data-source="adjustment"]').first();
+  await expect(update).toContainText(moneyPattern(target, "USD"));
+  await expect(update).toContainText(moneyPattern(Math.abs(target - before), "USD"));
+
   // The Overview counts IBKR in the Frozen balance (its group, in UAH).
   await page.goto("/");
   await expect(page.getByTestId("frozen-group-ibkr")).toContainText("Investments");

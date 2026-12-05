@@ -18,6 +18,7 @@ import { ageLabel, isTrackedGroup, TRACKED_GROUP_COPY, type InvestmentMovement, 
 import type { FxRates } from "@/lib/ledger";
 import { convertToUah } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { deleteAdjustment } from "@/server/actions/adjustments";
 import { deleteInvestmentFlow, deleteValuation } from "@/server/actions/investments";
 import { deleteTransfer } from "@/server/actions/transfers";
 import { signedPercent, STALE_DAYS } from "./format";
@@ -50,7 +51,7 @@ export function InvestmentAccountRow({ summary: s, fx, options, transferOptions,
   const copy = TRACKED_GROUP_COPY[isTrackedGroup(s.account.group) ? s.account.group : "ibkr"];
   const valueUah = cur === "UAH" ? null : uahOf(s.value, cur, fx);
   const gainTone = s.gain > 0 ? "text-positive" : s.gain < 0 ? "text-negative" : undefined;
-  const stale = s.valuationAgeDays === null || s.valuationAgeDays > STALE_DAYS;
+  const stale = s.updateAgeDays === null || s.updateAgeDays > STALE_DAYS;
   const archived = s.account.archived;
 
   return (
@@ -66,7 +67,7 @@ export function InvestmentAccountRow({ summary: s, fx, options, transferOptions,
                 {archived ? <span className="ml-2 text-xs font-normal text-muted-foreground">archived</span> : null}
               </span>
               <span className={cn("truncate text-xs", stale ? "text-warning" : "text-muted-foreground")}>
-                {s.lastValuation ? `Updated ${ageLabel(s.valuationAgeDays ?? 0)}` : "Not updated yet"}
+                {s.lastUpdate ? `Updated ${ageLabel(s.updateAgeDays ?? 0)}` : "Not updated yet"}
               </span>
             </span>
           </button>
@@ -119,17 +120,17 @@ export function InvestmentAccountRow({ summary: s, fx, options, transferOptions,
                 </dd>
               ) : null}
             </div>
-            {s.lastValuation ? (
+            {s.lastUpdate ? (
               <div className="flex items-baseline gap-1.5">
                 <dt className="text-muted-foreground">Updated</dt>
-                <dd>{formatDate(s.lastValuation.date)}</dd>
+                <dd>{formatDate(s.lastUpdate.date)}</dd>
               </div>
             ) : null}
           </dl>
 
           {s.series.length >= 2 ? <InvestmentChart series={s.series} currency={cur} valueLabel={copy.value} /> : null}
 
-          {s.movements.length || s.valuations.length ? (
+          {s.movements.length || s.updates.length ? (
             <InvestmentHistory summary={s} options={options} transferOptions={transferOptions} />
           ) : (
             <p className="text-sm text-muted-foreground">No deposits or updates yet.</p>
@@ -165,8 +166,8 @@ function InvestmentHistory({
   const copy = TRACKED_GROUP_COPY[isTrackedGroup(s.account.group) ? s.account.group : "ibkr"];
   const noun = s.account.group === "deposits" ? "balance" : "value";
   const movements = all ? s.movements : s.movements.slice(0, HISTORY_LIMIT);
-  const valuations = all ? s.valuations : s.valuations.slice(0, HISTORY_LIMIT);
-  const more = Math.max(s.movements.length, s.valuations.length) > HISTORY_LIMIT && !all;
+  const updates = all ? s.updates : s.updates.slice(0, HISTORY_LIMIT);
+  const more = Math.max(s.movements.length, s.updates.length) > HISTORY_LIMIT && !all;
 
   return (
     <Tabs defaultValue="flows" className="gap-2">
@@ -175,7 +176,7 @@ function InvestmentHistory({
           Deposits & withdrawals <span className="text-xs text-muted-foreground tabular-nums">{s.movements.length}</span>
         </TabsTrigger>
         <TabsTrigger value="values">
-          {copy.updates} <span className="text-xs text-muted-foreground tabular-nums">{s.valuations.length}</span>
+          {copy.updates} <span className="text-xs text-muted-foreground tabular-nums">{s.updates.length}</span>
         </TabsTrigger>
       </TabsList>
       <TabsContent value="flows">
@@ -190,12 +191,12 @@ function InvestmentHistory({
         )}
       </TabsContent>
       <TabsContent value="values">
-        {valuations.length === 0 ? (
+        {updates.length === 0 ? (
           <p className="py-2 text-sm text-muted-foreground">No {noun} updates yet.</p>
         ) : (
           <ul className="divide-y">
-            {valuations.map((v) => (
-              <li key={v.id} data-testid="investment-valuation" className="flex items-center gap-3 py-2 text-sm">
+            {updates.map((v) => (
+              <li key={v.key} data-testid="investment-valuation" data-source={v.source} className="flex items-center gap-3 py-2 text-sm">
                 <span className="min-w-0 flex-1">
                   <span className="tabular-nums">{formatDate(v.date)}</span>
                   {v.note ? <span className="ml-2 truncate text-xs text-muted-foreground">{v.note}</span> : null}
@@ -206,10 +207,14 @@ function InvestmentHistory({
                 <Money amount={v.value} currency={cur} className="w-28 text-right font-medium" />
                 <DeleteButton
                   id={v.id}
-                  action={deleteValuation}
+                  action={v.source === "valuation" ? deleteValuation : deleteAdjustment}
                   noun={`${noun} update`}
                   ariaLabel={`Delete ${noun} update of ${formatDate(v.date)}`}
-                  description={`${formatMoneyDisplay(v.value, cur)} on ${formatDate(v.date)}. The account value falls back to the previous update plus later deposits.`}
+                  description={
+                    v.source === "valuation"
+                      ? `${formatMoneyDisplay(v.value, cur)} on ${formatDate(v.date)}. The account value falls back to the previous update plus later deposits.`
+                      : `${formatMoneyDisplay(v.value, cur)} on ${formatDate(v.date)}. The ${noun} goes back by ${formatMoneyDisplay(Math.abs(v.change ?? 0), cur)}.`
+                  }
                   className="text-muted-foreground"
                 />
               </li>
